@@ -1,6 +1,6 @@
 #!/bin/bash
 
-VERSION="v2025.52.0"
+VERSION="v2026.13.0"
 
 SCU1_BASE=0x14c02000
 GPIO_BASE=0x14c0b000
@@ -11,6 +11,37 @@ TARGET=""
 C_GREEN='\033[1;32m'
 C_BLUE='\033[1;36m'
 C_RESET='\033[0m'
+
+# Initialize GPIO Chip discovery
+GPIO_CHIP_NUM=""
+declare -A GPIO_MAP
+
+find_gpio_chip() {
+    local base_addr_hex=$(printf "%08x" "${GPIO_BASE}")
+
+    for chip in /sys/bus/platform/devices/${base_addr_hex}.*/gpiochip*; do
+        if [ -d "$chip" ]; then
+            GPIO_CHIP_NUM=$(basename "$chip")
+            break
+        fi
+    done
+    [ -z "$GPIO_CHIP_NUM" ] && return
+
+    local map_data
+    map_data=$(gpioinfo "$GPIO_CHIP_NUM" 2>/dev/null | \
+        sed -nE 's/^[[:space:]]*line[[:space:]]+([0-9]+):[[:space:]]*"([^"]+)".*/\1:\2/p')
+
+    while IFS=: read -r offset name; do
+        [[ -n "$offset" ]] && GPIO_MAP["$offset"]="$name"
+    done <<< "$map_data"
+}
+
+get_linename() {
+    local offset=$(( ($1 * 8) + $2 ))
+    echo "${GPIO_MAP[$offset]}"
+}
+
+find_gpio_chip
 
 process_group() {
     local offset=$1
@@ -89,12 +120,16 @@ process_group() {
             fi
         fi
 
+        local linename=$(get_linename "$group_idx" "$pin_idx")
+        local l_str=""
+        [[ -n "$linename" ]] && l_str=" (\"${linename}\")"
+
         # Print
         if (( VERBOSE == 1 )); then
-            printf "%-9s | %-5s | 0x%03X[%02d:%02d] | %d    | ${C_GREEN}%s${C_RESET}%b\n" \
-                   "$pin_name" "$ball_name" "$offset" $((start_bit+2)) "$start_bit" "$pin_val" "$current_func" "$gpio_info"
+            printf "%-9s | %-5s | 0x%03X[%02d:%02d] | %d    | ${C_GREEN}%s${C_RESET}%s%b\n" \
+                   "$pin_name" "$ball_name" "$offset" $((start_bit+2)) "$start_bit" "$pin_val" "$current_func" "$l_str" "$gpio_info"
         else
-            printf "%-14s : ${C_GREEN}%s${C_RESET}%b\n" "$pin_name ($ball_name)" "$current_func" "$gpio_info"
+            printf "%-14s : ${C_GREEN}%s${C_RESET}%s%b\n" "$pin_name ($ball_name)" "$current_func" "$l_str" "$gpio_info"
         fi
 
         ((pin_idx++))
